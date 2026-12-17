@@ -1,118 +1,98 @@
-# Hardware Schematics & Interconnection Diagram
+# Schematic and Interconnections
 
-Detailed schematic representations and circuit layouts for the Arduino Nano Line Follower robot.
+Block-level schematic for the Arduino Nano 8-IR PID Line Follower.
 
----
-
-## 1. Schematic Flowchart
+## System diagram
 
 ```mermaid
 graph LR
-    subgraph Power_Subsystem[1. Power Management & Distribution]
-        BAT[XT60 Battery Input]
-        FUSE[Fuse Holder]
-        DPDT[DPDT Power Switch]
-        BUCK[5V Buck Converter]
-        
-        BAT -->|Positive| FUSE
-        FUSE -->|Fused +| DPDT
-        BAT -->|Negative| DPDT
-        
-        DPDT -->|Switched + Rail| BUCK
-        DPDT -->|Switched GND Rail| BUCK
+    subgraph Power[Power]
+        BAT[XT60 battery] --> FUSE[Fuse]
+        FUSE --> SW[DPDT switch]
+        SW -->|Switched +| BUCK[5 V buck converter]
+        SW -->|Switched +| VM[TB6612 VM]
     end
 
-    subgraph Logic_Core[2. Processing Core & User Interface]
+    subgraph Logic[Logic core]
         NANO[Arduino Nano ATmega328P]
-        LCD[16x2 I2C LCD Display]
-        BTN1[UP Button - D2]
-        BTN2[DOWN Button - D3]
-        BTN3[ENTER Button - D11]
-        BTN4[BACK Button - D12]
-        
-        NANO --- LCD
-        NANO --- BTN1
-        NANO --- BTN2
-        NANO --- BTN3
-        NANO --- BTN4
+        OLED[SSD1306 OLED 128x64]
+        B1[DOWN D3]
+        B2[ENTER D11]
+        B3[BACK D12]
+        NANO ---|A4 SDA, A5 SCL| OLED
+        B1 --- NANO
+        B2 --- NANO
+        B3 --- NANO
     end
 
-    subgraph Actuation_Subsystem[3. Motor Actuation]
-        TB[TB6612FNG Dual Driver]
-        MOT_L[Left DC Motor]
-        MOT_R[Right DC Motor]
-        
-        TB --- MOT_L
-        TB --- MOT_R
+    subgraph Drive[Motor drive]
+        TB[TB6612FNG]
+        ML[Left motor]
+        MR[Right motor]
+        TB --- ML
+        TB --- MR
     end
 
-    subgraph Sensor_Subsystem[4. Sensing Array]
-        SENSORS[Line Sensor Array A0-A3, A6, A7]
-        SENSORS --- NANO
+    subgraph Sense[Sensing]
+        IR[8-IR array<br/>IR1..IR8]
     end
 
-    BUCK -->|5.0V Logic Rail| NANO
-    BUCK -->|5.0V Logic Rail| LCD
-    BUCK -->|5.0V Logic Rail| TB
-    DPDT -->|Switched + VM Rail| TB
-    NANO -->|D4, D5, D6, D7, D8, D9, D10| TB
+    BUCK -->|5 V| NANO
+    BUCK -->|5 V| OLED
+    BUCK -->|5 V| TB
+    BUCK -->|5 V| IR
+    VM --> TB
+    NANO -->|D4 STBY, D5/D7/D8 left, D6/D9/D10 right| TB
+    IR -->|A0-A3, A6, A7, D13, D2| NANO
 ```
 
----
+## Pin interconnection table
 
-## 2. ASCII Pinout Interconnection Diagram
+| Nano pin | Connects to | Direction |
+| :--- | :--- | :--- |
+| D2 | IR8 (rightmost sensor) | in |
+| D3 | DOWN button to GND | in (pull-up) |
+| D4 | TB6612 `STBY` | out |
+| D5 | TB6612 `PWMA` | out (PWM) |
+| D6 | TB6612 `PWMB` | out (PWM) |
+| D7 | TB6612 `AIN1` | out |
+| D8 | TB6612 `AIN2` | out |
+| D9 | TB6612 `BIN1` | out |
+| D10 | TB6612 `BIN2` | out |
+| D11 | ENTER button to GND | in (pull-up) |
+| D12 | BACK button to GND | in (pull-up) |
+| D13 | IR7 | in |
+| A0 | IR1 (leftmost sensor) | in (ADC) |
+| A1 | IR2 | in (ADC) |
+| A2 | IR3 | in (ADC) |
+| A3 | IR4 | in (ADC) |
+| A4 | OLED `SDA` | I2C |
+| A5 | OLED `SCL` | I2C |
+| A6 | IR5 | in (ADC, analog-only) |
+| A7 | IR6 | in (ADC, analog-only) |
+| 5V | Buck `OUT+` | power in |
+| GND | Common GND | power |
+| VIN | not connected | |
 
+## Power rails
+
+| Rail | Source | Feeds |
+| :--- | :--- | :--- |
+| Switched + (battery) | Fuse and DPDT pole 1 | Buck `IN+`, TB6612 `VM` |
+| 5 V logic | Buck `OUT+` | Nano `5V`, TB6612 `VCC`, OLED `VCC`, IR array `VCC` |
+| Common GND | DPDT pole 2 and buck `OUT-` | Every module |
+
+## Firmware data flow
+
+```mermaid
+graph TD
+    IRS[IRSensor: read, normalise, polarity] --> POS[Line position -35..+35]
+    POS --> DET{Corner pattern?}
+    DET -->|yes| BRK[Short brake]
+    DET -->|no| PID
+    BRK --> PID[PIDController: P + D]
+    PID --> MIX[Speed mix + curve braking + straight boost]
+    MIX --> MOT[MotorControl: TB6612 PWM]
+    POS -->|line lost| REC[Recover toward last side, stop after 1.2 s]
+    REC --> MOT
 ```
-                 ===========================================================
-                                     ARDUINO NANO PINOUT
-                 ===========================================================
-                                        +-----+
-                           (TXD)  D1/TX |     | VIN
-                           (RXD)  D0/RX |     | GND   <-- COMMON SWITCHED GND
-                                  RESET |     | RESET
-                                    GND |     | 5V    <-- +5.0V FROM BUCK OUT+
-      [BTN UP]      <--- INPUT --    D2 |     | A7    <-- SENSOR CH6 / ANALOG IN
-      [BTN DOWN]    <--- INPUT --    D3 |     | A6    <-- SENSOR CH5 / ANALOG IN
-      [TB6612 STBY] <--- OUTPUT -    D4 |     | A5    <-- LCD I2C SCL
-      [TB6612 PWMA] <--- PWM ----    D5 |     | A4    <-- LCD I2C SDA
-      [TB6612 PWMB] <--- PWM ----    D6 |     | A3    <-- SENSOR CH4
-      [TB6612 AIN1] <--- OUTPUT -    D7 |     | A2    <-- SENSOR CH3
-      [TB6612 AIN2] <--- OUTPUT -    D8 |     | A1    <-- SENSOR CH2
-      [TB6612 BIN1] <--- OUTPUT -    D9 |     | A0    <-- SENSOR CH1
-      [TB6612 BIN2] <--- OUTPUT -   D10 |     | AREF
-      [BTN ENTER]   <--- INPUT --   D11 |     | 3V3
-      [BTN BACK]    <--- INPUT --   D12 |     | D13   <-- LED BUILTIN
-                                        +-----+
-
-                 ===========================================================
-                                  TB6612FNG MOTOR DRIVER
-                 ===========================================================
-                                        +-----+
-             Switched Battery (+) --->  | VM  |  AO1  ---> Left Motor (+)
-             Buck OUT+ (5.0V)     --->  | VCC |  AO2  ---> Left Motor (-)
-             Common Switched GND  --->  | GND |  BO2  ---> Right Motor (-)
-             Nano D5 (PWMA)       --->  |PWMA |  BO1  ---> Right Motor (+)
-             Nano D7 (AIN1)       --->  |AIN1 |  GND  ---> Common Switched GND
-             Nano D8 (AIN2)       --->  |AIN2 |  GND  ---> Common Switched GND
-             Nano D4 (STBY)       --->  |STBY |  BIN2 <--- Nano D10 (BIN2)
-             Nano D9 (BIN1)       --->  |BIN1 |  BIN1 <--- Nano D9 (BIN1)
-             Nano D6 (PWMB)       --->  |PWMB |
-                                        +-----+
-```
-
----
-
-## 3. Power Distribution Diagram
-
-```
-   [ XT60 (+) ] ---> [ FUSE (3A-5A) ] ---> [ DPDT Sw Pole 1 ] ---> Switched + Rail (Motor VM & Buck IN+)
-   
-   [ XT60 (-) ] -------------------------> [ DPDT Sw Pole 2 ] ---> Switched GND Rail (Common Ground)
-
-                      +--------------------+
-   Switched + Rail -> | IN+            OUT+| -> +5.00V Regulated Bus (Nano 5V, TB6612 VCC, LCD VCC)
-                      |   BUCK CONVERTER   |
-   Switched GND    -> | IN-            OUT-| -> Common Ground Bus (Nano GND, TB6612 GND, LCD GND)
-                      +--------------------+
-```
-
